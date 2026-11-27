@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이미지 용량 줄이기</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1c2128; --muted: #6b7480;
+    --line: #dfe3e8; --accent: #2563eb; --accent-text: #ffffff;
+    --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --track: #e6e9ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --card: #1d2128; --text: #e7eaee; --muted: #98a2ae;
+      --line: #313843; --accent: #5b8def; --accent-text: #0c1220;
+      --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --track: #2a303a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+
+  #drop {
+    border: 2px dashed var(--line); border-radius: 12px; padding: 34px 16px;
+    text-align: center; cursor: pointer; background: var(--card); margin-bottom: 14px;
+    transition: border-color .15s, background .15s;
+  }
+  #drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+  #drop strong { display: block; font-size: 16px; margin-bottom: 4px; }
+  #drop span { color: var(--muted); font-size: 13px; }
+
+  .settings { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: end; }
+  .settings label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  input[type=number], select {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; min-width: 120px;
+  }
+  button {
+    font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  .summary-top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+  .big { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 14px; font-weight: 400; color: var(--muted); }
+  .bar { height: 10px; background: var(--track); border-radius: 99px; overflow: hidden; margin: 10px 0 8px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--ok); border-radius: 99px; transition: width .25s; }
+  .bar i.over { background: var(--bad); }
+  #status { font-size: 13px; color: var(--muted); min-height: 20px; }
+  #status.warn { color: var(--warn); }
+  #status.bad { color: var(--bad); }
+  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+
+  #list { list-style: none; margin: 0; padding: 0; }
+  #list li {
+    display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center;
+    padding: 10px 0; border-top: 1px solid var(--line);
+  }
+  #list li:first-child { border-top: 0; }
+  .thumb { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: var(--track); display: block; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .meta { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meta b { color: var(--ok); font-weight: 600; }
+  .meta .err { color: var(--bad); }
+  .rowbtns { display: flex; gap: 6px; }
+  .rowbtns button, .rowbtns a {
+    font-size: 13px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px;
+    color: var(--text); text-decoration: none; background: var(--card);
+  }
+  footer { color: var(--muted); font-size: 12.5px; margin-top: 18px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>이미지 용량 줄이기</h1>
+  <p class="sub">여러 장의 이미지를 합계 용량 한도 안에 들어오도록 자동으로 줄입니다. 이미지는 이 PC 밖으로 전송되지 않습니다.</p>
+
+  <div id="drop" tabindex="0" role="button">
+    <strong>이미지를 여기에 끌어다 놓거나 클릭해서 선택</strong>
+    <span>여러 장 선택 가능 · 붙여넣기(Ctrl+V)도 됩니다 · JPG, PNG, WebP, BMP, GIF</span>
+  </div>
+  <input id="file" type="file" accept="image/*" multiple hidden>
+
+  <div class="card settings">
+    <label>합계 용량 한도 (MB)
+      <input id="budget" type="number" min="0.1" step="0.1" value="5">
+    </label>
+    <label>긴 변 최대 크기
+      <select id="maxdim">
+        <option value="0">원본 크기 유지</option>
+        <option value="3840">3840px</option>
+        <option value="2560" selected>2560px (권장)</option>
+        <option value="1920">1920px</option>
+      </select>
+    </label>
+    <label>저장 형식
+      <select id="format">
+        <option value="image/jpeg" selected>JPG (메일 호환성 좋음)</option>
+        <option value="image/webp">WebP (더 작음)</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="card" id="summary" hidden>
+    <div class="summary-top">
+      <div class="big"><span id="after">0</span> <small>/ 한도 <span id="limit">5</span> MB</small></div>
+      <div class="meta">원본 합계 <span id="before">0</span> → <b id="saved"></b></div>
+    </div>
+    <div class="bar"><i id="fill"></i></div>
+    <div id="status"></div>
+    <div class="actions">
+      <button class="primary" id="zip" disabled>전체 ZIP으로 저장</button>
+      <button id="each" disabled>파일 하나씩 저장</button>
+      <button id="clear">목록 비우기</button>
+    </div>
+  </div>
+
+  <div class="card" id="listcard" hidden>
+    <ul id="list"></ul>
+  </div>
+
+  <footer>
+    인터넷 연결 없이 동작하는 단일 HTML 파일입니다. 외부 서버·라이브러리를 사용하지 않으며, 모든 처리는 브라우저 안에서만 이루어집니다.
+  </footer>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // 화질이 좋은 순서 → 용량이 작은 순서. 한도에 들어오는 가장 앞 단계를 고른다.
+  var LADDER = [
+    { d: 2560, q: 0.82 }, { d: 2560, q: 0.75 },
+    { d: 2048, q: 0.78 }, { d: 2048, q: 0.70 },
+    { d: 1600, q: 0.75 }, { d: 1600, q: 0.66 },
+    { d: 1280, q: 0.72 }, { d: 1280, q: 0.62 },
+    { d: 1024, q: 0.66 }, { d: 1024, q: 0.56 },
+    { d: 800,  q: 0.55 }
+  ];
+  var VISIBLE_LOSS_LEVEL = 6; // 이 단계부터는 화질 저하가 눈에 띌 수 있음
+
+  var $ = function (id) { return document.getElementById(id); };
+  var els = {
+    drop: $('drop'), file: $('file'), budget: $('budget'), maxdim: $('maxdim'), format: $('format'),
+    summary: $('summary'), after: $('after'), limit: $('limit'), before: $('before'), saved: $('saved'),
+    fill: $('fill'), status: $('status'), zip: $('zip'), each: $('each'), clear: $('clear'),
+    listcard: $('listcard'), list: $('list')
+  };
+
+  var items = [];   // { id, file, cache: Map, result, error, url, li }
+  var nextId = 1;
+  var runToken = 0;
+
+  function fmtSize(bytes) {
+    if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  }
+  function budgetBytes() {
+    var mb = parseFloat(els.budget.value);
+    if (!(mb > 0)) mb = 5;
+    return Math.floor(mb * 1024 * 1024);
+  }
+  function settings(level) {
+    var userMax = parseInt(els.maxdim.value, 10) || Infinity;
+    var step = LADDER[level];
+    return {
+      d: level === 0 ? userMax : Math.min(step.d, userMax),
+      q: step.q,
+      mime: els.format.value
+    };
+  }
+
+  // ---------- 인코딩 ----------
+  function makeCanvas(w, h) {
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    return c;
+  }
+  function toBlob(canvas, mime, q) {
+    return new Promise(function (resolve, reject) {
+      canvas.toBlob(function (b) { b ? resolve(b) : reject(new Error('인코딩 실패')); }, mime, q);
+    });
+  }
+
+  async function encode(item, level) {
+    if (item.cache.has(level)) return item.cache.get(level);
+    var s = settings(level);
+    var bmp = await createImageBitmap(item.file);
+    var ow = bmp.width, oh = bmp.height;
+    var scale = Math.min(1, s.d / Math.max(ow, oh));
+    var tw = Math.max(1, Math.round(ow * scale));
+    var th = Math.max(1, Math.round(oh * scale));
+
+    // 크게 줄일 때는 절반씩 단계적으로 줄여야 선명하게 나온다.
+    var src = bmp, sw = ow, sh = oh;
+    while (sw > tw * 2) {
+      var nw = Math.ceil(sw / 2), nh = Math.ceil(sh / 2);
+      var tmp = makeCanvas(nw, nh);
+      var tctx = tmp.getContext('2d');
+      tctx.imageSmoothingQuality = 'high';
+      tctx.drawImage(src, 0, 0, nw, nh);
+      src = tmp; sw = nw; sh = nh;
+    }
+    var canvas = makeCanvas(tw, th);
+    var ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    if (s.mime === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, tw, th); } // 투명 배경 → 흰색
+    ctx.drawImage(src, 0, 0, tw, th);
+    bmp.close();
+
+    var blob = await toBlob(canvas, s.mime, s.q);
+    var res = { blob: blob, w: tw, h: th, ow: ow, oh: oh, kept: false };
+    // 다시 저장했더니 오히려 커지는 경우(이미 충분히 압축된 파일)는 원본을 그대로 쓴다.
+    var okType = /^image\/(jpeg|png)$/.test(item.file.type);
+    if (scale === 1 && okType && blob.size >= item.file.size) {
+      res.blob = item.file; res.kept = true;
+    }
+    item.cache.set(level, res);
+    return res;
+  }
+
+  // ---------- 한도에 맞는 단계 찾기 ----------
+  async function totalAt(level, token, good) {
+    var sum = 0;
+    for (var i = 0; i < good.length; i++) {
+      if (token !== runToken) throw new Error('cancelled');
+      setStatus('처리 중… (' + (i + 1) + '/' + good.length + ')');
+      var r = await encode(good[i], level);
+      sum += r.blob.size;
+    }
+    return sum;
+  }
+
+  async function run() {
+    var token = ++runToken;
+    renderVisibility();
+    if (!items.length) return;
+    els.zip.disabled = els.each.disabled = true;
+    var budget = budgetBytes();
+
+    // 열 수 없는 파일을 먼저 걸러낸다.
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.error || it.cache.size) continue;
+      try { await encode(it, 0); }
+      catch (e) { it.error = '이 브라우저에서 열 수 없는 형식입니다'; }
+      if (token !== runToken) return;
+      renderRow(it);
+    }
+    var good = items.filter(function (x) { return !x.error; });
+    if (!good.length) { renderSummary(0, budget, -1); return; }
+
+    var level = 0, last = LADDER.length - 1;
+    try {
+      if (await totalAt(0, token, good) > budget) {
+        if (await totalAt(last, token, good) > budget) {
+          level = last;
+        } else {
+          var lo = 0, hi = last; // lo: 초과, hi: 한도 이내
+          while (hi - lo > 1) {
+            var mid = (lo + hi) >> 1;
+            if (await totalAt(mid, token, good) <= budget) hi = mid; else lo = mid;
+          }
+          level = hi;
+        }
+      }
+    } catch (e) {
+      if (e.message === 'cancelled') return;
+      setStatus('오류: ' + e.message, 'bad');
+      return;
+    }
+    if (token !== runToken) return;
+
+    var total = 0;
+    good.forEach(function (it) {
+      it.result = it.cache.get(level);
+      total += it.result.blob.size;
+      renderRow(it);
+    });
+    renderSummary(total, budget, level);
+  }
+
+  var timer = 0;
+  function schedule(clearCache) {
+    if (clearCache) items.forEach(function (it) { it.cache.clear(); it.result = null; });
+    clearTimeout(timer);
+    runToken++; // 진행 중인 작업 취소
+    timer = setTimeout(run, 150);
+  }
+
+  // ---------- 화면 ----------
+  function setStatus(text, cls) {
+    els.status.textContent = text;
+    els.status.className = cls || '';
+  }
+  function renderVisibility() {
+    var has = items.length > 0;
+    els.summary.hidden = !has;
+    els.listcard.hidden = !has;
+  }
+  function renderSummary(total, budget, level) {
+    var before = items.reduce(function (a, it) { return a + (it.error ? 0 : it.file.size); }, 0);
+    els.after.textContent = fmtSize(total);
+    els.limit.textContent = (budget / 1024 / 1024).toFixed(1).replace(/\.0$/, '');
+    els.before.textContent = fmtSize(before);
+    els.saved.textContent = before > 0 ? Math.max(0, Math.round((1 - total / before) * 100)) + '% 감소' : '';
+    var over = total > budget;
+    els.fill.style.width = Math.min(100, total / budget * 100) + '%';
+    els.fill.className = over ? 'over' : '';
+    var ready = level >= 0;
+    els.zip.disabled = els.each.disabled = !ready;
+    if (!ready) { setStatus('처리할 수 있는 이미지가 없습니다.', 'bad'); return; }
+    var s = settings(level);
+    var detail = '적용: ' + (isFinite(s.d) ? '긴 변 최대 ' + s.d + 'px' : '원본 크기') + ' · 품질 ' + Math.round(s.q * 100);
+    if (over) {
+      setStatus('가장 강하게 줄여도 한도를 넘습니다. 이미지 수를 줄이거나 나눠서 보내세요. (' + detail + ')', 'bad');
+    } else if (level >= VISIBLE_LOSS_LEVEL) {
+      setStatus('한도에 맞추느라 많이 줄였습니다. 화질 저하가 보일 수 있으니 확인해 보세요. (' + detail + ')', 'warn');
+    } else {
+      setStatus('한도 이내입니다. ' + detail);
+    }
+  }
+
+  function outName(it) {
+    var r = it.result;
+    if (r.kept) return it.file.name;
+    var ext = r.blob.type === 'image/webp' ? '.webp' : '.jpg';
+    var base = (it.file.name || 'image').replace(/\.[^.]+$/, '') || 'image';
+    return base + ext;
+  }
+  function uniqueNames() {
+    var seen = {}, out = [];
+    items.forEach(function (it) {
+      if (!it.result) return;
+      var n = outName(it), key = n.toLowerCase(), k = 1;
+      while (seen[key]) {
+        k++;
+        var nn = n.replace(/(\.[^.]+)$/, ' (' + k + ')$1');
+        key = nn.toLowerCase();
+        if (!seen[key]) n = nn;
+      }
+      seen[key] = true;
+      out.push({ item: it, name: n });
+    });
+    return out;
+  }
+
+  function renderRow(it) {
+    var li = it.li;
+    if (!li) {
+      li = it.li = document.createElement('li');
+      var img = document.createElement('img'); img.className = 'thumb'; img.alt = '';
+      var mid = document.createElement('div');
+      var name = document.createElement('div'); name.className = 'name'; name.textContent = it.file.name || '붙여넣은 이미지';
+      var meta = document.createElement('div'); meta.className = 'meta';
+      mid.appendChild(name); mid.appendChild(meta);
+      var btns = document.createElement('div'); btns.className = 'rowbtns';
+      var view = document.createElement('a'); view.textContent = '보기'; view.target = '_blank'; view.rel = 'noopener'; view.hidden = true;
+      var del = document.createElement('button'); del.textContent = '삭제'; del.type = 'button';
+      del.addEventListener('click', function () {
+        if (it.url) URL.revokeObjectURL(it.url);
+        items = items.filter(function (x) { return x !== it; });
+        li.remove();
+        schedule(false);
+      });
+      btns.appendChild(view); btns.appendChild(del);
+      li.appendChild(img); li.appendChild(mid); li.appendChild(btns);
+      els.list.appendChild(li);
+      li._img = img; li._meta = meta; li._view = view;
+    }
+    var meta2 = li._meta;
+    meta2.textContent = '';
+    if (it.error) {
+      var e = document.createElement('span'); e.className = 'err'; e.textContent = it.error;
+      meta2.appendChild(e);
+      return;
+    }
+    if (!it.result) { meta2.textContent = fmtSize(it.file.size) + ' · 처리 중…'; return; }
+    var r = it.result;
+    if (it.url) URL.revokeObjectURL(it.url);
+    it.url = URL.createObjectURL(r.blob);
+    li._img.src = it.url;
+    li._view.href = it.url; li._view.hidden = false;
+    var pct = Math.round((1 - r.blob.size / it.file.size) * 100);
+    meta2.appendChild(document.createTextNode(fmtSize(it.file.size) + ' → '));
+    var b = document.createElement('b'); b.textContent = fmtSize(r.blob.size);
+    meta2.appendChild(b);
+    var dims = (r.w !== r.ow || r.h !== r.oh) ? r.ow + '×' + r.oh + ' → ' + r.w + '×' + r.h : r.w + '×' + r.h;
+    meta2.appendChild(document.createTextNode(
+      (r.kept ? ' (이미 작아서 원본 유지)' : ' (' + pct + '% 감소)') + ' · ' + dims));
+  }
+
+  // ---------- 파일 받기 ----------
+  function addFiles(fileList) {
+    var added = 0;
+    Array.prototype.forEach.call(fileList, function (f) {
+      if (!f || !/^image\//.test(f.type) && !/\.(jpe?g|png|webp|bmp|gif)$/i.test(f.name || '')) return;
+      var it = { id: nextId++, file: f, cache: new Map(), result: null, error: null, url: null, li: null };
+      items.push(it);
+      renderRow(it);
+      added++;
+    });
+    if (added) schedule(false);
+  }
+
+  els.drop.addEventListener('click', function () { els.file.click(); });
+  els.drop.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); els.file.click(); }
+  });
+  els.file.addEventListener('change', function () { addFiles(els.file.files); els.file.value = ''; });
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    document.addEventListener(ev, function (e) { e.preventDefault(); els.drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    document.addEventListener(ev, function (e) { e.preventDefault(); els.drop.classList.remove('over'); });
+  });
+  document.addEventListener('drop', function (e) {
+    if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+  });
+  document.addEventListener('paste', function (e) {
+    var files = e.clipboardData && e.clipboardData.files;
+    if (files && files.length) addFiles(files);
+  });
+  els.budget.addEventListener('input', function () { schedule(false); });
+  els.maxdim.addEventListener('change', function () { schedule(true); });
+  els.format.addEventListener('change', function () { schedule(true); });
+  els.clear.addEventListener('click', function () {
+    items.forEach(function (it) { if (it.url) URL.revokeObjectURL(it.url); });
+    items = []; els.list.textContent = '';
+    runToken++; renderVisibility();
+  });
+
+  // ---------- 저장 ----------
+  function download(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+  }
+
+  els.each.addEventListener('click', async function () {
+    var list = uniqueNames();
+    for (var i = 0; i < list.length; i++) {
+      download(list[i].item.result.blob, list[i].name);
+      await new Promise(function (r) { setTimeout(r, 300); });
+    }
+  });
+
+  var CRC = (function () {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(u8) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  // 압축 없는(store) ZIP. 이미지는 이미 압축돼 있어서 이걸로 충분하다.
+  async function buildZip(entries) {
+    var enc = new TextEncoder(), parts = [], central = [], offset = 0;
+    var now = new Date();
+    var time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    var date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    for (var i = 0; i < entries.length; i++) {
+      var name = enc.encode(entries[i].name);
+      var data = new Uint8Array(await entries[i].blob.arrayBuffer());
+      var crc = crc32(data);
+      var lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+      lh.setUint16(8, 0, true); lh.setUint16(10, time, true); lh.setUint16(12, date, true);
+      lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+      lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      parts.push(lh.buffer, name, data);
+      var ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true);
+      ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true); ch.setUint16(12, time, true);
+      ch.setUint16(14, date, true); ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true);
+      ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true);
+      ch.setUint32(42, offset, true);
+      central.push(ch.buffer, name);
+      offset += 30 + name.length + data.length;
+    }
+    var cdSize = central.reduce(function (a, p) { return a + (p.byteLength); }, 0);
+    var end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+    return new Blob(parts.concat(central, [end.buffer]), { type: 'application/zip' });
+  }
+
+  els.zip.addEventListener('click', async function () {
+    els.zip.disabled = true;
+    try {
+      var entries = uniqueNames().map(function (x) { return { name: x.name, blob: x.item.result.blob }; });
+      download(await buildZip(entries), 'images_compressed.zip');
+    } finally { els.zip.disabled = false; }
+  });
+})();
+</script>
+</body>
+</html>
