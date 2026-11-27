@@ -52,9 +52,20 @@
   .summary-top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; }
   .big { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .big small { font-size: 14px; font-weight: 400; color: var(--muted); }
-  .bar { height: 10px; background: var(--track); border-radius: 99px; overflow: hidden; margin: 10px 0 8px; }
+  .barwrap { position: relative; margin: 10px 0 8px; padding-bottom: 18px; }
+  .bar { height: 10px; background: var(--track); border-radius: 99px; overflow: hidden; }
   .bar i { display: block; height: 100%; width: 0; background: var(--ok); border-radius: 99px; transition: width .25s; }
   .bar i.over { background: var(--bad); }
+  #mark { position: absolute; top: -3px; width: 2px; height: 16px; background: var(--text); transition: left .25s; }
+  #mark span { position: absolute; top: 17px; left: 0; transform: translateX(-50%); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  #mark.right span { transform: translateX(-100%); }
+  .barends { position: absolute; left: 0; right: 0; top: 14px; display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+  #toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 10;
+    background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px;
+    font-size: 14px; max-width: calc(100% - 32px); opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  #toast.show { opacity: 1; }
   #status { font-size: 13px; color: var(--muted); min-height: 20px; }
   #status.warn { color: var(--warn); }
   #status.bad { color: var(--bad); }
@@ -116,10 +127,15 @@
       <div class="big"><span id="after">0</span> <small>/ 한도 <span id="limit">5</span> MB</small></div>
       <div class="meta">원본 합계 <span id="before">0</span> → <b id="saved"></b></div>
     </div>
-    <div class="bar"><i id="fill"></i></div>
+    <div class="barwrap">
+      <div class="bar"><i id="fill"></i></div>
+      <div id="mark" hidden><span></span></div>
+      <div class="barends"><span>0</span><span id="barmax"></span></div>
+    </div>
     <div id="status"></div>
     <div class="actions">
-      <button class="primary" id="zip" disabled>전체 ZIP으로 저장</button>
+      <button class="primary" id="copyall" disabled>전체 복사 (Ctrl+C)</button>
+      <button id="zip" disabled>전체 ZIP으로 저장</button>
       <button id="each" disabled>파일 하나씩 저장</button>
       <button id="clear">목록 비우기</button>
     </div>
@@ -133,6 +149,8 @@
     인터넷 연결 없이 동작하는 단일 HTML 파일입니다. 외부 서버·라이브러리를 사용하지 않으며, 모든 처리는 브라우저 안에서만 이루어집니다.
   </footer>
 </main>
+
+<div id="toast" role="status"></div>
 
 <script>
 (function () {
@@ -153,8 +171,9 @@
   var els = {
     drop: $('drop'), file: $('file'), budget: $('budget'), maxdim: $('maxdim'), format: $('format'),
     summary: $('summary'), after: $('after'), limit: $('limit'), before: $('before'), saved: $('saved'),
-    fill: $('fill'), status: $('status'), zip: $('zip'), each: $('each'), clear: $('clear'),
-    listcard: $('listcard'), list: $('list')
+    fill: $('fill'), mark: $('mark'), barmax: $('barmax'), toast: $('toast'), copyall: $('copyall'),
+    status: $('status'), zip: $('zip'), each: $('each'), clear: $('clear'),
+    listcard: $('listcard'), list: $('list'), barends: document.querySelector('.barends')
   };
 
   var items = [];   // { id, file, cache: Map, result, error, url, li }
@@ -245,7 +264,7 @@
     var token = ++runToken;
     renderVisibility();
     if (!items.length) return;
-    els.zip.disabled = els.each.disabled = true;
+    els.zip.disabled = els.each.disabled = els.copyall.disabled = true;
     var budget = budgetBytes();
 
     // 열 수 없는 파일을 먼저 걸러낸다.
@@ -282,11 +301,15 @@
     if (token !== runToken) return;
 
     var total = 0;
-    good.forEach(function (it) {
-      it.result = it.cache.get(level);
-      total += it.result.blob.size;
-      renderRow(it);
-    });
+    for (var g = 0; g < good.length; g++) {
+      var res = good[g].cache.get(level);
+      // Ctrl+C 때 바로 쓸 수 있도록 미리 만들어 둔다.
+      if (!res.dataUrl) res.dataUrl = await readDataUrl(res.blob);
+      if (token !== runToken) return;
+      good[g].result = res;
+      total += res.blob.size;
+      renderRow(good[g]);
+    }
     renderSummary(total, budget, level);
   }
 
@@ -315,10 +338,19 @@
     els.before.textContent = fmtSize(before);
     els.saved.textContent = before > 0 ? Math.max(0, Math.round((1 - total / before) * 100)) + '% 감소' : '';
     var over = total > budget;
-    els.fill.style.width = Math.min(100, total / budget * 100) + '%';
+    // 막대 전체 길이 = 원본 합계. 한도는 눈금으로 표시한다.
+    var scale = Math.max(before, total, 1);
+    els.fill.style.width = Math.min(100, total / scale * 100) + '%';
     els.fill.className = over ? 'over' : '';
+    els.barmax.textContent = '원본 ' + fmtSize(before);
+    var markPct = budget / scale * 100;
+    els.mark.hidden = !(before > 0) || markPct > 100;
+    els.mark.style.left = 'calc(' + Math.min(100, markPct) + '% - 1px)';
+    els.mark.className = markPct > 80 ? 'right' : '';
+    els.mark.firstChild.textContent = '한도 ' + els.limit.textContent + ' MB';
+    els.barends.lastElementChild.style.visibility = (!els.mark.hidden && markPct > 80) ? 'hidden' : '';
     var ready = level >= 0;
-    els.zip.disabled = els.each.disabled = !ready;
+    els.zip.disabled = els.each.disabled = els.copyall.disabled = !ready;
     if (!ready) { setStatus('처리할 수 있는 이미지가 없습니다.', 'bad'); return; }
     var s = settings(level);
     var detail = '적용: ' + (isFinite(s.d) ? '긴 변 최대 ' + s.d + 'px' : '원본 크기') + ' · 품질 ' + Math.round(s.q * 100);
@@ -373,7 +405,10 @@
         li.remove();
         schedule(false);
       });
-      btns.appendChild(view); btns.appendChild(del);
+      var cp = document.createElement('button'); cp.textContent = '복사'; cp.type = 'button'; cp.hidden = true;
+      cp.addEventListener('click', function () { copyImages([it]); });
+      btns.appendChild(cp); btns.appendChild(view); btns.appendChild(del);
+      li._copy = cp;
       li.appendChild(img); li.appendChild(mid); li.appendChild(btns);
       els.list.appendChild(li);
       li._img = img; li._meta = meta; li._view = view;
@@ -391,6 +426,7 @@
     it.url = URL.createObjectURL(r.blob);
     li._img.src = it.url;
     li._view.href = it.url; li._view.hidden = false;
+    li._copy.hidden = false;
     var pct = Math.round((1 - r.blob.size / it.file.size) * 100);
     meta2.appendChild(document.createTextNode(fmtSize(it.file.size) + ' → '));
     var b = document.createElement('b'); b.textContent = fmtSize(r.blob.size);
@@ -439,6 +475,71 @@
     items = []; els.list.textContent = '';
     runToken++; renderVisibility();
   });
+
+  // ---------- 복사 ----------
+  function readDataUrl(blob) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(fr.result); };
+      fr.onerror = function () { reject(fr.error); };
+      fr.readAsDataURL(blob);
+    });
+  }
+  var toastTimer = 0;
+  function toast(text) {
+    els.toast.textContent = text;
+    els.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { els.toast.classList.remove('show'); }, 3500);
+  }
+  function doneItems() { return items.filter(function (it) { return it.result && it.result.dataUrl; }); }
+  // 줄인 JPG/WebP 데이터를 그대로 담은 HTML. 메일 본문에 붙여넣으면 이미지로 들어간다.
+  function clipHtml(list) {
+    return list.map(function (it) {
+      return '<img src="' + it.result.dataUrl + '" alt="">';
+    }).join('<br>');
+  }
+  async function pngOf(blob) {
+    var bmp = await createImageBitmap(blob);
+    var c = makeCanvas(bmp.width, bmp.height);
+    c.getContext('2d').drawImage(bmp, 0, 0);
+    bmp.close();
+    return toBlob(c, 'image/png');
+  }
+  var pendingCopy = null; // execCommand 대체 경로에서 copy 이벤트로 넘길 목록
+  async function copyImages(list) {
+    if (!list.length) return;
+    var okMsg = '이미지 ' + list.length + '장을 복사했습니다. 붙여넣을 곳에서 Ctrl+V 하세요.';
+    try {
+      if (!navigator.clipboard || !window.ClipboardItem) throw new Error('unsupported');
+      var data = { 'text/html': new Blob([clipHtml(list)], { type: 'text/html' }) };
+      // 한 장일 때는 그림만 받는 프로그램(메신저 등)을 위해 PNG도 함께 넣는다.
+      if (list.length === 1) data['image/png'] = pngOf(list[0].result.blob);
+      await navigator.clipboard.write([new ClipboardItem(data)]);
+      toast(okMsg);
+    } catch (e) {
+      pendingCopy = list;
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e2) {}
+      pendingCopy = null;
+      toast(ok ? okMsg : '복사하지 못했습니다. 브라우저가 클립보드 접근을 막고 있습니다.');
+    }
+  }
+  document.addEventListener('copy', function (e) {
+    var list = pendingCopy;
+    if (!list) {
+      // 사용자가 직접 누른 Ctrl+C: 글자를 선택했거나 입력칸 안이면 기본 동작에 맡긴다.
+      var t = e.target, tag = t && t.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (String(window.getSelection())) return;
+      list = doneItems();
+      if (!list.length || els.copyall.disabled) return;
+      toast('이미지 ' + list.length + '장을 복사했습니다. 붙여넣을 곳에서 Ctrl+V 하세요.');
+    }
+    e.clipboardData.setData('text/html', clipHtml(list));
+    e.preventDefault();
+  });
+  els.copyall.addEventListener('click', function () { copyImages(doneItems()); });
 
   // ---------- 저장 ----------
   function download(blob, name) {
