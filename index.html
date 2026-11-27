@@ -454,7 +454,7 @@
     li._img.src = it.url;
     li._view.href = it.url; li._view.hidden = false;
     li._copy.hidden = false;
-    var pct = Math.round((1 - r.blob.size / it.file.size) * 100);
+    var pct = Math.min(99, Math.round((1 - r.blob.size / it.file.size) * 100));
     meta2.appendChild(document.createTextNode(fmtSize(it.file.size) + ' → '));
     var b = document.createElement('b'); b.textContent = fmtSize(r.blob.size);
     meta2.appendChild(b);
