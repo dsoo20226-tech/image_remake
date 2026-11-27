@@ -60,6 +60,12 @@
   #mark span { position: absolute; top: 17px; left: 0; transform: translateX(-50%); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
   #mark.right span { transform: translateX(-100%); }
   .barends { position: absolute; left: 0; right: 0; top: 14px; display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+  .levelrow { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .levelhead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+  .levelhead strong { font-size: 14px; }
+  .levelhead label { color: var(--muted); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  #level { width: 100%; margin: 8px 0 2px; accent-color: var(--accent); }
+  .levelends { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
   #toast {
     position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 10;
     background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px;
@@ -124,15 +130,23 @@
 
   <div class="card" id="summary" hidden>
     <div class="summary-top">
-      <div class="big"><span id="after">0</span> <small>/ 한도 <span id="limit">5</span> MB</small></div>
-      <div class="meta">원본 합계 <span id="before">0</span> → <b id="saved"></b></div>
+      <div class="big"><span id="after">0</span> <small>/ 원본 <span id="before">0</span></small></div>
+      <div class="meta"><b id="saved"></b></div>
     </div>
     <div class="barwrap">
       <div class="bar"><i id="fill"></i></div>
       <div id="mark" hidden><span></span></div>
       <div class="barends"><span>0</span><span id="barmax"></span></div>
     </div>
-    <div id="status"></div>
+    <div class="levelrow">
+      <div class="levelhead">
+        <strong>줄이는 강도 <span class="meta" id="leveltext"></span></strong>
+        <label><input type="checkbox" id="auto" checked> 한도에 맞춰 자동</label>
+      </div>
+      <input type="range" id="level" min="0" max="13" step="1" value="0" aria-label="줄이는 강도">
+      <div class="levelends"><span>화질 우선</span><span>용량 최소</span></div>
+    </div>
+    <div id="status" style="margin-top:10px"></div>
     <div class="actions">
       <button class="primary" id="copyall" disabled>전체 복사 (Ctrl+C)</button>
       <button id="zip" disabled>전체 ZIP으로 저장</button>
@@ -163,14 +177,15 @@
     { d: 1600, q: 0.75 }, { d: 1600, q: 0.66 },
     { d: 1280, q: 0.72 }, { d: 1280, q: 0.62 },
     { d: 1024, q: 0.66 }, { d: 1024, q: 0.56 },
-    { d: 800,  q: 0.55 }
+    { d: 800,  q: 0.55 }, { d: 800, q: 0.45 },
+    { d: 640,  q: 0.45 }, { d: 480, q: 0.40 }
   ];
   var VISIBLE_LOSS_LEVEL = 6; // 이 단계부터는 화질 저하가 눈에 띌 수 있음
 
   var $ = function (id) { return document.getElementById(id); };
   var els = {
     drop: $('drop'), file: $('file'), budget: $('budget'), maxdim: $('maxdim'), format: $('format'),
-    summary: $('summary'), after: $('after'), limit: $('limit'), before: $('before'), saved: $('saved'),
+    summary: $('summary'), after: $('after'), level: $('level'), leveltext: $('leveltext'), auto: $('auto'), before: $('before'), saved: $('saved'),
     fill: $('fill'), mark: $('mark'), barmax: $('barmax'), toast: $('toast'), copyall: $('copyall'),
     status: $('status'), zip: $('zip'), each: $('each'), clear: $('clear'),
     listcard: $('listcard'), list: $('list'), barends: document.querySelector('.barends')
@@ -179,6 +194,7 @@
   var items = [];   // { id, file, cache: Map, result, error, url, li }
   var nextId = 1;
   var runToken = 0;
+  var manualLevel = null; // null이면 한도에 맞춰 자동 선택
 
   function fmtSize(bytes) {
     if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
@@ -281,7 +297,10 @@
 
     var level = 0, last = LADDER.length - 1;
     try {
-      if (await totalAt(0, token, good) > budget) {
+      if (manualLevel !== null) {
+        level = manualLevel;
+        await totalAt(level, token, good);
+      } else if (await totalAt(0, token, good) > budget) {
         if (await totalAt(last, token, good) > budget) {
           level = last;
         } else {
@@ -334,9 +353,9 @@
   function renderSummary(total, budget, level) {
     var before = items.reduce(function (a, it) { return a + (it.error ? 0 : it.file.size); }, 0);
     els.after.textContent = fmtSize(total);
-    els.limit.textContent = (budget / 1024 / 1024).toFixed(1).replace(/\.0$/, '');
+    var limitTxt = (budget / 1024 / 1024).toFixed(1).replace(/\.0$/, '');
     els.before.textContent = fmtSize(before);
-    els.saved.textContent = before > 0 ? Math.max(0, Math.round((1 - total / before) * 100)) + '% 감소' : '';
+    els.saved.textContent = before > 0 ? Math.max(0, Math.min(total > 0 ? 99 : 100, Math.round((1 - total / before) * 100))) + '% 감소 · 한도 ' + limitTxt + ' MB' : '';
     var over = total > budget;
     // 막대 전체 길이 = 원본 합계. 한도는 눈금으로 표시한다.
     var scale = Math.max(before, total, 1);
@@ -347,19 +366,27 @@
     els.mark.hidden = !(before > 0) || markPct > 100;
     els.mark.style.left = 'calc(' + Math.min(100, markPct) + '% - 1px)';
     els.mark.className = markPct > 80 ? 'right' : '';
-    els.mark.firstChild.textContent = '한도 ' + els.limit.textContent + ' MB';
+    els.mark.firstChild.textContent = '한도 ' + limitTxt + ' MB';
     els.barends.lastElementChild.style.visibility = (!els.mark.hidden && markPct > 80) ? 'hidden' : '';
     var ready = level >= 0;
     els.zip.disabled = els.each.disabled = els.copyall.disabled = !ready;
     if (!ready) { setStatus('처리할 수 있는 이미지가 없습니다.', 'bad'); return; }
     var s = settings(level);
-    var detail = '적용: ' + (isFinite(s.d) ? '긴 변 최대 ' + s.d + 'px' : '원본 크기') + ' · 품질 ' + Math.round(s.q * 100);
-    if (over) {
-      setStatus('가장 강하게 줄여도 한도를 넘습니다. 이미지 수를 줄이거나 나눠서 보내세요. (' + detail + ')', 'bad');
+    var last = LADDER.length - 1;
+    var detail = (isFinite(s.d) ? '긴 변 최대 ' + s.d + 'px' : '원본 크기') + ' · 품질 ' + Math.round(s.q * 100);
+    els.level.value = level;
+    els.leveltext.textContent = (level + 1) + '/' + (last + 1) + '단계 · ' + detail;
+    var manual = manualLevel !== null;
+    if (over && level === last) {
+      setStatus('가장 강하게 줄여도 한도 ' + limitTxt + ' MB를 넘습니다. 이미지 수를 줄이거나 나눠서 보내세요.', 'bad');
+    } else if (over) {
+      setStatus('한도 ' + limitTxt + ' MB를 넘습니다. 슬라이더를 오른쪽으로 더 옮기거나 "한도에 맞춰 자동"을 켜세요.', 'bad');
+    } else if (level === last) {
+      setStatus('⚠ 가장 강한 단계(하한)입니다. 이미지가 작아지고 화질 저하가 뚜렷하게 보입니다. 글자나 세부가 읽히는지 "보기"로 꼭 확인하세요.', 'warn');
     } else if (level >= VISIBLE_LOSS_LEVEL) {
-      setStatus('한도에 맞추느라 많이 줄였습니다. 화질 저하가 보일 수 있으니 확인해 보세요. (' + detail + ')', 'warn');
+      setStatus((manual ? '많이 줄이는 단계입니다.' : '한도에 맞추느라 많이 줄였습니다.') + ' 화질 저하가 보일 수 있으니 "보기"로 확인해 보세요.', 'warn');
     } else {
-      setStatus('한도 이내입니다. ' + detail);
+      setStatus('한도 이내입니다.' + (manual ? '' : ' 더 줄이려면 슬라이더를 오른쪽으로 옮기세요.'));
     }
   }
 
@@ -468,6 +495,15 @@
     if (files && files.length) addFiles(files);
   });
   els.budget.addEventListener('input', function () { schedule(false); });
+  els.level.addEventListener('input', function () {
+    manualLevel = parseInt(els.level.value, 10);
+    els.auto.checked = false;
+    schedule(false);
+  });
+  els.auto.addEventListener('change', function () {
+    manualLevel = els.auto.checked ? null : parseInt(els.level.value, 10);
+    schedule(false);
+  });
   els.maxdim.addEventListener('change', function () { schedule(true); });
   els.format.addEventListener('change', function () { schedule(true); });
   els.clear.addEventListener('click', function () {
